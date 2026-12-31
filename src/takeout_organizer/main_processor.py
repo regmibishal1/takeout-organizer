@@ -25,6 +25,7 @@ from .dates import (EPOCH, date_from_filename, has_location_lookup, parse_exif_d
 from .metadata_handler import GOOGLE_FIRST, MetadataHandler, check_timestamp
 from .file_processor import LAYOUTS, FileProcessor
 from .filetypes import extension_mismatch, kind as content_kind
+from .parts import find_lone_parts
 from .preflight import HEIC_EXTENSIONS, check as preflight_check, counted, default_work_root
 from .runguard import STATE_DIR, KeepAwake, RunLock
 from . import report as html_report
@@ -708,6 +709,13 @@ class MainProcessor:
             extracted_dirs,
             os.path.join(self.temp_dir, 'merged')
         )
+
+        # A photo or video too large for a ZIP is a part of its own.
+        lone_parts = find_lone_parts(self.source_folder)
+        if lone_parts:
+            added = self.file_processor.add_lone_parts(
+                lone_parts, self.merged_dir, lambda name: bool(_YEAR_FOLDER.match(name)))
+            self.logger.info(f"Added {counted(added, 'file')} delivered as a part of its own")
 
         self.logger.info(f"Merged directory: {self.merged_dir}")
         return True

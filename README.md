@@ -224,6 +224,10 @@ keyboard alone.
 - **Before starting**, the tool checks that there is enough free space, that no part of a
   split Takeout (`-001.zip`, `-002.zip`, ...) is missing, that no ZIP is damaged, and that a
   FAT32 drive will not be asked to hold files over 4 GB.
+- **A very large video.** A photo or video larger than the part size chosen for the export
+  does not fit into a ZIP, so Takeout delivers it as a file of its own, named with its part
+  number (`VID_1234-018.mp4` is part 018). Leave it in the folder with the ZIPs: it is read
+  with them and filed under its real name (`VID_1234.mp4`).
 - **Space.** The working copy is made next to the organized photos, in
   `.takeout-organizer/work` in the destination, and each finished file is moved from it into
   place. So a run needs free space on the destination drive for about one copy of the

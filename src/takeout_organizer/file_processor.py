@@ -4,6 +4,7 @@ Handles zip extraction, file processing, and organization
 """
 
 import io
+import json
 import os
 import shutil
 import tempfile
@@ -13,6 +14,9 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 from datetime import datetime
 import logging
+
+from .file_matcher import TRUNCATED_NAME_LENGTH
+from .parts import LonePart
 
 
 # A copy in progress is written under this suffix and renamed when complete, so
@@ -305,6 +309,72 @@ class FileProcessor:
                                                origin)
 
         return google_photos_dir
+
+    def add_lone_parts(self, lone_parts: List[LonePart], google_photos_dir: str,
+                       is_year_folder: Callable[[str], bool]) -> int:
+        """Copy each lone part into the merged export, where the photo would
+        have been had it fitted into a ZIP: beside its sidecar, under the name
+        it has in Google Photos. Returns how many were added.
+
+        The sidecar is found by its title, never by a similar name. With none,
+        the file is kept at the top under the name it was downloaded with, so
+        it is still organized and nothing claims a name it may not have. The
+        downloaded file is only read.
+        """
+        added = 0
+        for lone in lone_parts:
+            downloaded = os.path.basename(lone.path)
+            folder = self._folder_of_sidecar(lone.name, google_photos_dir, is_year_folder)
+            if folder:
+                target = os.path.join(folder, lone.name)
+            else:
+                target = self._get_unique_filename(os.path.join(google_photos_dir, downloaded))
+                self.logger.warning(
+                    f"{downloaded} is part {lone.part:03d} of the export, but no sidecar names "
+                    f"{lone.name}; it keeps the name it was downloaded with")
+            member = 'Takeout/Google Photos/' + os.path.relpath(
+                target, google_photos_dir).replace(os.sep, '/')
+            try:
+                self.logger.info(f"Reading {downloaded} (part {lone.part:03d}, a file of its own)")
+                self._copy_with_progress(lone.path, target)
+            except OSError as e:
+                self.logger.error(f"Error reading {downloaded}: {e}")
+                try:
+                    os.remove(target)
+                except OSError:
+                    pass
+                self.unreadable_members.append((downloaded, member))
+                continue
+            self.origins[target] = (downloaded, member)
+            added += 1
+        return added
+
+    @staticmethod
+    def _folder_of_sidecar(name: str, google_photos_dir: str,
+                           is_year_folder: Callable[[str], bool]) -> Optional[str]:
+        """The folder holding a sidecar titled name and no file of that name
+        yet. Albums repeat the sidecars of photos kept in a year folder, so a
+        year folder comes first."""
+        # A sidecar's file name starts with the photo's, cut short when long.
+        prefix = name.lower()[:TRUNCATED_NAME_LENGTH]
+        folders = []
+        for root, dirs, files in os.walk(google_photos_dir):
+            dirs.sort()
+            if any(file.lower() == name.lower() for file in files):
+                continue
+            for file in sorted(files):
+                if not (file.lower().startswith(prefix) and file.lower().endswith('.json')):
+                    continue
+                try:
+                    with open(os.path.join(root, file), encoding='utf-8') as f:
+                        title = json.load(f).get('title')
+                except (OSError, ValueError, AttributeError):
+                    continue
+                if title == name:
+                    folders.append(root)
+                    break
+        folders.sort(key=lambda folder: not is_year_folder(os.path.basename(folder)))
+        return folders[0] if folders else None
 
     def _merge_directory_contents(self, src: str, dst: str,
                                   origin: Optional[Tuple[str, str]] = None):

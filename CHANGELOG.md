@@ -5,6 +5,16 @@ All notable changes are listed here. The format follows
 [Semantic Versioning](https://semver.org/). Changes to how sidecars are matched are always
 listed, since they change which date a photo gets.
 
+## [Unreleased]
+
+### Fixed
+
+- A photo or video larger than the part size chosen for the export is delivered by Takeout as
+  a file of its own beside the ZIPs, named with its part number (`VID_1234-018.mp4` is part
+  018). It is now read with the ZIPs and filed under its real name (`VID_1234.mp4`) with the
+  date and place from its sidecar. Before, it was left out and its part was reported as
+  missing.
+
 ## [0.2.0] - 2026-10-11
 
 ### Changed

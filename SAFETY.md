@@ -7,11 +7,14 @@ Every test named here runs in CI on Windows, macOS and Linux with the real ExifT
 
 ### Your Takeout files are never changed
 
-ZIP files are only read. An already-extracted export is copied to a temporary working
-folder first, and ExifTool only ever writes to that copy. The working folder is deleted at
-the end of every run, including previews and failed runs.
+ZIP files are only read, and so is a photo or video that Takeout delivered as a file of its
+own beside them. An already-extracted export is copied to a temporary working folder first,
+and ExifTool only ever writes to that copy. The working folder is deleted at the end of
+every run, including previews and failed runs.
 
-Tested by `test_already_extracted_source_is_never_modified` (tests/test_integration.py).
+Tested by `test_already_extracted_source_is_never_modified` (tests/test_integration.py) and
+`test_a_lone_part_is_filed_under_its_real_name_with_its_sidecar_date`
+(tests/test_lone_parts.py).
 
 ### Nothing in the destination is overwritten
 
@@ -26,14 +29,16 @@ Each input file gets exactly one outcome: written, already in the destination, d
 copied, other file (copied to `_other/`), or failed. The summary checks that these add up
 to the number of input files and prints `MISMATCH` if they do not. Files that cannot be read
 from a ZIP count as failed; they are never silently dropped. Shared albums downloaded as
-ZIPs are kept. The input files are the photos, videos and other files of the export; the
-`.json` sidecars are read for their metadata, and Takeout's own files
+ZIPs are kept. A photo or video too large for a ZIP, which Takeout delivers as a part of its
+own, is read with the ZIPs. The input files are the photos, videos and other files of the
+export; the `.json` sidecars are read for their metadata, and Takeout's own files
 (`archive_browser.html`, album `metadata.json`) are not counted. When sidecars name photos
 that are not in the export, the summary says how many, since a part is probably missing.
 
 Tested by `test_every_input_file_is_accounted_for`, `test_shared_album_zip_photos_are_kept`
-(tests/test_integration.py) and `test_unreadable_zip_entries_count_as_failed_files`
-(tests/test_runs.py).
+(tests/test_integration.py), `test_unreadable_zip_entries_count_as_failed_files`
+(tests/test_runs.py) and `test_a_lone_part_that_cannot_be_read_counts_as_a_failed_file`
+(tests/test_lone_parts.py).
 
 ### A preview writes nothing to the destination
 

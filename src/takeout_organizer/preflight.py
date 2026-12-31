@@ -7,7 +7,6 @@ hours of extracting and copying.
 from __future__ import annotations
 
 import os
-import re
 import shutil
 import tempfile
 import zipfile
@@ -15,6 +14,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
 from .i18n import Text
+from .parts import PART_RE, LonePart, find_lone_parts
 from .runguard import STATE_DIR
 
 # Required free space on top of the estimate.
@@ -30,9 +30,6 @@ FAT32_MAX_FILE = 4 * 1024 ** 3 - 1
 MAX_EXPANSION = 20
 EXPANSION_FLOOR = 1024 ** 3
 MAX_ENTRIES = 1_000_000
-
-# takeout-20261001T120000Z-001.zip, -002.zip, ...
-_PART_RE = re.compile(r'^(?P<series>.+)-(?P<part>\d{3})\.zip$', re.IGNORECASE)
 
 
 @dataclass
@@ -148,12 +145,15 @@ def _zip_sizes(zip_paths: List[str], result: PreflightResult) -> Dict[str, List[
     return sizes
 
 
-def _missing_parts(zip_paths: List[str]) -> List[str]:
+def _missing_parts(zip_paths: List[str], lone_parts: List[LonePart]) -> List[str]:
+    """A part is there as a ZIP, or as the one file too large for a ZIP."""
     series: Dict[str, set] = {}
     for path in zip_paths:
-        match = _PART_RE.match(os.path.basename(path))
+        match = PART_RE.match(os.path.basename(path))
         if match:
             series.setdefault(match['series'], set()).add(int(match['part']))
+    for lone in lone_parts:
+        series.setdefault(lone.series, set()).add(lone.part)
     messages = []
     for parts in series.values():
         highest = max(parts)
@@ -206,8 +206,14 @@ def check(source: str, dest: str, work_dir: str, dry_run: bool,
     result.zip_count = len(zip_paths)
     if zip_paths:
         sizes = _zip_sizes(zip_paths, result)
-        result.warnings += _missing_parts(zip_paths)
+        lone_parts = find_lone_parts(source)
+        result.warnings += _missing_parts(zip_paths, lone_parts)
         file_sizes = [size for member_sizes in sizes.values() for size in member_sizes]
+        for lone in lone_parts:
+            try:
+                file_sizes.append(os.path.getsize(lone.path))
+            except OSError:
+                pass
         # ZIPs are extracted into the working folder even for a dry run.
         result.work_needed = sum(file_sizes)
     else:
