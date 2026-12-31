@@ -95,5 +95,8 @@ jobs:
           casks="$(brew --repository)/Library/Taps/local/homebrew-check/Casks"
           mkdir -p "$casks"
           cp packaging/homebrew/Casks/takeout-organizer.rb "$casks/"
+          # Since Homebrew 6, a cask outside the official taps is only loaded
+          # once it is trusted. Trust this one cask, not the tap.
+          brew trust --cask local/check/takeout-organizer
           brew style --cask local/check/takeout-organizer
           brew audit --cask --strict local/check/takeout-organizer
