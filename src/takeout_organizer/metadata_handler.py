@@ -32,6 +32,12 @@ _FUTURE_SLACK_SECONDS = 24 * 60 * 60
 # ExifTool exits 0 with these warnings even though the tag was not written.
 _SILENT_FAILURES = ("Error converting value", "Can't write")
 
+# ExifTool refuses to write to a video that has a few stray bytes after its
+# last atom, unless told that they may go (-m). The video Takeout delivers for
+# a Samsung motion photo ends in the index of the photo's own trailer, which
+# points at data the video does not have.
+_STRAY_END = "garbage at end of file"
+
 
 def _quicktime_utc(value: str) -> str:
     """A QuickTime date as stored (UTC). Written with a zone, read back without."""
@@ -855,8 +861,14 @@ class MetadataHandler:
         exits 0 for while leaving the tag unwritten. With read_back, the tags
         written are read from the file afterwards, and any that is not there
         as written is an error too: ExifTool can report success for a value
-        it did not store."""
+        it did not store.
+
+        A video with up to 256 stray bytes after its last atom is written on
+        a second try that lets ExifTool drop them: they are no part of the
+        video, and without this the file would get no metadata at all."""
         result = self._run_exiftool(args)
+        if result.returncode != 0 and _STRAY_END in (result.stderr or ''):
+            result = self._run_exiftool(['-m'] + args)
 
         if result.returncode != 0:
             raise RuntimeError(f"ExifTool error: {result.stderr.strip()}")

@@ -14,6 +14,12 @@ listed, since they change which date a photo gets.
   018). It is now read with the ZIPs and filed under its real name (`VID_1234.mp4`) with the
   date and place from its sidecar. Before, it was left out and its part was reported as
   missing.
+- The video of a Samsung motion photo now gets the date and place from its photo's sidecar.
+  Takeout delivers that video with the index of the photo's trailer still at its end (up to
+  140 bytes that point at data the video does not have), and ExifTool will not write past
+  stray bytes. The copy is now written without them; the download is not changed. Before,
+  such a video was copied without new metadata and listed under "Files copied without new
+  metadata".
 
 ## [0.2.0] - 2026-10-11
 
