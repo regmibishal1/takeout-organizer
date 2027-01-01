@@ -30,6 +30,7 @@ from .preflight import HEIC_EXTENSIONS, check as preflight_check, counted, defau
 from .runguard import STATE_DIR, KeepAwake, RunLock
 from . import report as html_report
 from .manifest import Manifest, input_id as make_input_id
+from .review import set_aside_contents
 from .deduplicator import DedupResult, build_item, deduplicate, is_image_path, sha256
 from . import naming, places
 from .i18n import N_, Text
@@ -1078,6 +1079,7 @@ class MainProcessor:
                                       os.path.basename(path))
 
         result = deduplicate(items)
+        self._apply_review_choices(result)
         self.dedup_result = result
         self.dedup_items = {item.path: item for item in items}
         for dropped in result.drop:
@@ -1106,6 +1108,27 @@ class MainProcessor:
             self.logger.warning("  possible duplicate (%s, distance %d, kept both): %s ~ %s",
                                 reason, dist, os.path.basename(a), os.path.basename(b))
         return True
+
+    def _apply_review_choices(self, result) -> None:
+        """A copy set aside in `review` is a duplicate of the copy kept in its
+        place, when that copy is in this export too: it is not copied again,
+        whether or not the file set aside is still in its folder."""
+        choices = set_aside_contents(self.dest_folder)
+        if not choices:
+            return
+        kept_by_content = {(item.size, item.sha): item for item in result.keep if item.sha}
+        moved = 0
+        for item in list(result.keep):
+            kept = kept_by_content.get(choices.get((item.size, item.sha)))
+            if kept is None or kept is item:
+                continue
+            result.keep.remove(item)
+            result.drop[item.path] = kept.path
+            moved += 1
+        if moved:
+            result.flagged = [pair for pair in result.flagged
+                              if pair[0] not in result.drop and pair[1] not in result.drop]
+            self.logger.info("Set aside in review before, so not copied: %d", moved)
 
     def _sidecar_time(self, json_file: str) -> Optional[int]:
         """The sidecar's capture time, one of the signals dedup compares."""
@@ -1990,6 +2013,11 @@ class MainProcessor:
             }
 
         count = self.manifest.record_files(self.run_id, (row(p) for p in self.inputs))
+        if self.dedup_result and not self.dry_run:
+            # Which two files each possible duplicate is, for `review`.
+            self.manifest.record_pairs(self.run_id, (
+                (self._id_of(a), self._id_of(b), distance, reason)
+                for a, b, distance, reason in self.dedup_result.flagged))
         self.logger.info(f"Planned {count} files in the manifest: {self.manifest_path}")
 
     def _write_html_report(self) -> str:

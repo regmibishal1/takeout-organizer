@@ -110,6 +110,9 @@ takeout-organizer run --source ./Takeout --dest ./organized
 # Changed your mind? Delete exactly the files the last run wrote (asks first)
 takeout-organizer undo --dest ./organized
 
+# Look through the result and decide the possible duplicates (deletes nothing)
+takeout-organizer review --dest ./organized
+
 # Later: check the library is still as the runs left it (changes nothing)
 takeout-organizer verify --dest ./organized
 
@@ -169,6 +172,7 @@ organized/
     manifest.db                   every run's record of every file (SQLite)
     logs/run-...log, .md, .json   each run's full log, text report and numbers
     duplicates.md                 every duplicate decision of the last run
+  _duplicates-removed/          only after a review: the copies you chose not to keep
     work/                         the working copy, only while a run is going
 ```
 
@@ -301,7 +305,8 @@ brackets and retakes look alike too. A copy is only dropped when the shape, the 
 the capture times also agree, and when at least one of the two has no Google sidecar (two
 photos that both have sidecars are separate items in your Google Photos library). Blank or
 single-color images are only matched when their bytes are identical. Uncertain matches are
-kept and listed in the report with the reason, so you can review them.
+kept and listed in the report with the reason, so you can
+[review them](#reviewing-a-library).
 
 iPhone photos (HEIC) are compared visually only with the optional `heic` extra installed
 (see [Install](#install)). Without it they are still de-duplicated when their bytes are
@@ -346,6 +351,34 @@ in the window.
   folders, so it does not work with `--layout flat`. Place names from
   [GeoNames](https://www.geonames.org/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
+## Reviewing a library
+
+`takeout-organizer review --dest ./organized` opens a page in your browser that shows what
+the runs put in the library. It is served by the tool to this computer only, and it ends
+when you choose **Finish** on the page or press Ctrl+C in the terminal.
+
+- **Possible duplicates**, one pair at a time and side by side, with each file's size,
+  pixels, date, folder and album, and the reason both were kept. Facts that differ are in
+  bold. Keep the left one (`1`), the right one (`2`) or both (`B`); `Z` takes the decision
+  back. Decisions are saved as you go, so you can stop and continue another day.
+- **All files**, by folder, with thumbnails, each file's date and where the date came from,
+  and the album it was in. Filters show only what needs a look: files copied without new
+  metadata, files with only a guessed date, and files that are no longer there.
+- **Set aside**: every copy you did not keep, each with a button that puts it back.
+
+Nothing is deleted. The copy you do not keep is moved to `_duplicates-removed/` in the
+library, under the same folders, and the album playlists that listed it list the kept copy
+instead. Delete that folder yourself when you are sure; until then every decision can be
+taken back. A later run of the same export does not copy a file you set aside again, as
+long as the copy you kept is in that export too.
+
+A library made by an earlier version works as well: its possible duplicates are read from
+`.takeout-organizer/duplicates.md` the first time. The page needs the library's
+`.takeout-organizer` folder, so it works on the destination of a run, not on a copy made
+without that folder. `--no-browser` prints the address without opening a browser, and
+`--port` picks the port. The small pictures the page shows are kept in
+`.takeout-organizer/review-thumbs/`, which you can delete at any time.
+
 ## Checking a library later
 
 `takeout-organizer verify --dest ./organized` reads the manifest and checks every file the
@@ -389,7 +422,9 @@ its numbers in `.takeout-organizer/logs/run-....json`; nothing is ever sent anyw
 ## Privacy
 
 Nothing leaves your computer: the tool makes no network connections (the Help button in
-the window opens this page in your browser). The report and the logs
+the window opens this page in your browser). The page of `takeout-organizer review` is
+served to this computer only, at an address with a random key that is new each time, and
+loads nothing from the internet. The report and the logs
 contain file names, folder paths and the names of people tagged in your photos, so look
 before you share them, for example in a bug report.
 

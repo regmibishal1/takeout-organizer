@@ -18,6 +18,7 @@ from typing import Dict, List, Optional
 
 from .manifest import Manifest
 from .preflight import counted
+from .review import REMOVED_DIR
 from .runguard import STATE_DIR
 
 # Files read by one ExifTool command.
@@ -84,7 +85,12 @@ def check(dest: str, exiftool_path: Optional[str] = None) -> Optional[VerifyResu
         try:
             stat = os.stat(target)
         except OSError:
-            result.missing.append(relative)
+            if relative.startswith(REMOVED_DIR + '/'):
+                # A copy set aside in review, deleted since: that folder is
+                # the user's to empty.
+                result.checked -= 1
+            else:
+                result.missing.append(relative)
             continue
         if row['output_size'] is not None and (stat.st_size != row['output_size'] or
                                                stat.st_mtime_ns != row['output_mtime_ns']):

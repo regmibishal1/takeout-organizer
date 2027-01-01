@@ -20,7 +20,7 @@ import sqlite3
 from datetime import datetime
 from typing import Any, Dict, Iterable, List, Optional
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -60,6 +60,19 @@ CREATE TABLE IF NOT EXISTS files (
     PRIMARY KEY (run_id, input_id)
 );
 CREATE INDEX IF NOT EXISTS files_input ON files (input_id);
+CREATE TABLE IF NOT EXISTS pairs (          -- possible duplicates, both kept by the run
+    run_id      TEXT NOT NULL REFERENCES runs(run_id),
+    input_a     TEXT NOT NULL,
+    input_b     TEXT NOT NULL,
+    distance    INTEGER,
+    reason      TEXT,
+    decision    TEXT,               -- made in review: both, a or b (the copy kept)
+    decided     TEXT,
+    moved_from  TEXT,               -- the copy set aside: where it was, relative to dest
+    moved_to    TEXT,               -- and where it is now
+    playlists   TEXT,               -- JSON: album entries changed for it, to take back
+    PRIMARY KEY (run_id, input_a, input_b)
+);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 
@@ -70,6 +83,7 @@ FILE_COLUMNS = ('input_id', 'zip', 'rel_path', 'size', 'sha256', 'kind', 'sideca
                 'derived_mtime_ns')
 
 # Columns added after version 1, with their types, for migrating older files.
+# Version 5 added the pairs table, which the schema above creates where missing.
 _ADDED_COLUMNS = {2: [('files', 'status', 'TEXT')],
                   3: [('files', 'output_size', 'INTEGER'),
                       ('files', 'output_mtime_ns', 'INTEGER')],
@@ -158,6 +172,37 @@ class Manifest:
                 self.db.commit()
         self.db.commit()
         return count
+
+    def record_pairs(self, run_id: str, pairs: Iterable[tuple]) -> int:
+        """The possible duplicates a run kept both of: (input ID, input ID,
+        visual distance, reason). A pair already recorded keeps its decision."""
+        count = 0
+        for input_a, input_b, distance, reason in pairs:
+            self.db.execute(
+                'INSERT OR IGNORE INTO pairs (run_id, input_a, input_b, distance, reason) '
+                'VALUES (?, ?, ?, ?, ?)', (run_id, input_a, input_b, distance, reason))
+            count += 1
+        self.db.commit()
+        return count
+
+    def pairs(self, run_id: Optional[str] = None) -> List[Dict[str, Any]]:
+        """Recorded pairs of real runs, in the order they were found."""
+        cursor = self.db.execute(
+            'SELECT p.* FROM pairs p JOIN runs r ON r.run_id = p.run_id '
+            'WHERE r.dry_run = 0 AND (? IS NULL OR p.run_id = ?) ORDER BY r.started, p.rowid',
+            (run_id, run_id))
+        names = [d[0] for d in cursor.description]
+        return [dict(zip(names, row)) for row in cursor.fetchall()]
+
+    def decide_pair(self, run_id: str, input_a: str, input_b: str, **fields: Any) -> None:
+        """Record (or clear, with None values) what review did with a pair."""
+        unknown = set(fields) - {'decision', 'decided', 'moved_from', 'moved_to', 'playlists'}
+        if unknown:
+            raise ValueError(f"Unknown pair columns: {sorted(unknown)}")
+        assignments = ', '.join(f'{name} = ?' for name in fields)
+        self.db.execute(f'UPDATE pairs SET {assignments} WHERE run_id = ? AND input_a = ? '
+                        'AND input_b = ?', (*fields.values(), run_id, input_a, input_b))
+        self.db.commit()
 
     def runs(self) -> List[Dict[str, Any]]:
         cursor = self.db.execute('SELECT * FROM runs ORDER BY started')

@@ -7,6 +7,25 @@ listed, since they change which date a photo gets.
 
 ## [Unreleased]
 
+### Added
+
+- `takeout-organizer review --dest <folder>` opens a page in your browser to look through a
+  library: every file by folder with its thumbnail, date, where the date came from and the
+  album it was in, with filters for files that need a look. Possible duplicates are shown
+  one pair at a time, side by side, and you keep the left one, the right one or both by
+  key or button. Nothing is deleted: the copy you do not keep is moved to
+  `_duplicates-removed/` in the library, album playlists point at the kept copy, and each
+  decision can be taken back. A later run of the same export does not copy a file you set
+  aside again. The page is served to this computer only. Libraries made by earlier versions
+  work too; their possible duplicates are read from `duplicates.md`.
+
+### Changed
+
+- The manifest records which two files each possible duplicate is (manifest version 5).
+  Older manifests are upgraded when a run or a review opens them.
+- `verify` does not report a file as missing when it was set aside in a review and the
+  `_duplicates-removed/` folder has been emptied since.
+
 ### Fixed
 
 - A photo or video larger than the part size chosen for the export is delivered by Takeout as

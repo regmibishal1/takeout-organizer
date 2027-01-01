@@ -130,6 +130,26 @@ Tested by `test_undo_removes_exactly_what_the_run_wrote`,
 `test_a_file_edited_since_the_run_is_kept` and `test_each_undo_removes_only_its_own_run`
 (tests/test_undo.py).
 
+### A review deletes nothing
+
+`takeout-organizer review` never deletes a file. The copy of a possible duplicate that you
+do not keep is moved to `_duplicates-removed/` inside the library, never over a file that
+is already there, and can be put back from the page. A decision is made whole or not at
+all: if the file, the manifest or an album playlist cannot be changed, what was changed is
+put back. The manifest follows the moved file, so `verify` and `undo` still find it.
+
+The page is served on `127.0.0.1` only, so other computers cannot reach it. Its address
+holds a random key that is new each time; without it nothing is served. Requests that come
+under another host name or from another web page are refused, the page loads nothing from
+elsewhere, and only files the runs recorded can be shown. A run and a review cannot use
+the same library at the same time.
+
+Tested by `test_keeping_one_sets_the_other_aside_and_deletes_nothing`,
+`test_taking_a_decision_back_puts_everything_back`, `test_a_decision_is_all_or_nothing`,
+`test_a_copy_set_aside_never_replaces_a_file`, `test_nothing_is_served_without_the_token`,
+`test_requests_under_another_name_or_from_another_page_are_refused` and
+`test_only_listed_files_are_served` (tests/test_review.py).
+
 ## Not guaranteed
 
 - **Dates that do not exist.** A file with no Google sidecar, no date inside it and no date
@@ -141,7 +161,11 @@ Tested by `test_undo_removes_exactly_what_the_run_wrote`,
 - **Later edits in Google Photos.** A description or date changed in Google Photos after a
   photo was copied is not applied to the copy already in your library.
 - **Every duplicate removed.** Uncertain pairs are kept and listed under "Possible
-  duplicates" in the report. Some duplicates may remain.
+  duplicates" in the report, for you to decide with `takeout-organizer review`. Some
+  duplicates may remain.
+- **Other programs on this computer during a review.** The review page is closed to other
+  computers and to other web pages, not to a program running under your own account that
+  reads the address from the terminal.
 - **Metadata inside every format.** ExifTool cannot write BMP, AVI, MKV and some other
   formats; their metadata goes in an `.xmp` sidecar next to them instead. Files whose
   extension does not match their content are copied without new metadata unless you use

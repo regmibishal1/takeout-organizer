@@ -273,6 +273,18 @@ def build_parser() -> argparse.ArgumentParser:
     verify.add_argument("--json", action="store_true",
                         help="Print the result as JSON (every file, for scripts)")
 
+    review = sub.add_parser("review", help="Look through what the runs put in the "
+                                           "destination and decide its possible "
+                                           "duplicates, on a page served to this computer "
+                                           "only; nothing is deleted")
+    review.add_argument("--dest", required=True, type=Path,
+                        help="Destination folder the runs wrote to")
+    review.add_argument("--port", type=int, default=0, metavar="N",
+                        help="Port on this computer to serve the page on (default: a free "
+                             "one)")
+    review.add_argument("--no-browser", action="store_true",
+                        help="Print the page's address and do not open a browser")
+
     diagnose = sub.add_parser("diagnose", help="Print versions and the last run's summary "
                                                "and warnings for a bug report, with your "
                                                "folder paths left out")
@@ -497,6 +509,58 @@ def _run(args, dry_run: bool) -> int:
     return 1 if problems else 0
 
 
+def _review(args) -> int:
+    """`review`: serve the review page until the page or Ctrl+C stops it."""
+    from . import review
+    from .review_server import ReviewServer
+    from .runguard import RunLock
+
+    dest = str(args.dest)
+    if not os.path.exists(review.manifest_path(dest)):
+        sys.stderr.write(f"No library made by this tool in {dest} (no "
+                         f"{review.STATE_DIR}/manifest.db).\n")
+        return 2
+    # A run and a review both move files in the destination: one at a time.
+    lock = RunLock(dest)
+    busy = lock.acquire()
+    if busy:
+        sys.stderr.write(f"A run is using {dest} ({busy}). Try again when it has finished.\n")
+        return 2
+    try:
+        try:
+            library = review.Library(dest)
+            server = ReviewServer(library, port=args.port)
+        except (review.ReviewError, OSError, OverflowError) as exc:
+            sys.stderr.write(f"The review could not start: {exc}\n")
+            return 2
+        waiting = sum(1 for pair in library.state()['pairs'] if pair['status'] == 'open')
+        out = sys.stdout
+        out.write(f"{len(library.items):,} files in {dest}; {waiting:,} possible "
+                  f"{'duplicate' if waiting == 1 else 'duplicates'} to decide.\n")
+        if library.imported:
+            out.write(f"Read {library.imported:,} possible duplicates from "
+                      f"{review.STATE_DIR}/duplicates.md (a run made by an older version).\n")
+        out.write(f"\nReview page, for this computer only:\n  {server.url}\n\n"
+                  "Nothing is deleted: a copy you do not keep is moved to "
+                  f"{review.REMOVED_DIR}/ in the library.\n"
+                  "Press Ctrl+C here, or Finish on the page, to stop.\n")
+        out.flush()
+        if not args.no_browser:
+            import webbrowser
+            try:
+                webbrowser.open(server.url)
+            except Exception:  # no browser here: the address is printed above
+                pass
+        try:
+            server.serve()
+        except KeyboardInterrupt:
+            server.stop()
+        out.write("Review stopped.\n")
+        return 0
+    finally:
+        lock.release()
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
 
@@ -522,6 +586,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "diagnose":
         from . import diagnostics
         return diagnostics.main(str(args.dest) if args.dest else _last_window_dest())
+    if args.command == "review":
+        return _review(args)
     if args.command == "undo":
         return _undo(args)
     if args.command == "check":

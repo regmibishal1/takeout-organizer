@@ -251,8 +251,9 @@ def render(data: ReportData) -> str:
     if data.flagged:
         out += ['<h3>Possible duplicates, both kept</h3>',
                 '<p>These look alike but at least one check says they may be different '
-                'photos, so both were kept. Compare them and delete one if they are the '
-                'same.</p>', '<div class="pairs">']
+                'photos, so both were kept. To go through them side by side and keep one '
+                'or both, run <code>takeout-organizer review --dest</code> with this '
+                'folder.</p>', '<div class="pairs">']
         if review > len(data.flagged):
             out.append(f'<p>Showing the first {len(data.flagged):,} of {review:,}. The full '
                        'list is in .takeout-organizer/duplicates.md.</p>')
