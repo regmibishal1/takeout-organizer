@@ -574,3 +574,151 @@ def test_a_manifest_of_the_version_before_gets_its_pairs_table(tmp_path):
         assert manifest.pairs() == []
     finally:
         manifest.close()
+
+
+# ---- the text log and the copies of the manifest ------------------------
+
+def _log_lines(dest: Path) -> list:
+    path = Path(review.moves_log_path(str(dest)))
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+def _backups(dest: Path) -> list:
+    folder = dest / ".takeout-organizer" / review.BACKUPS_DIR
+    return sorted(p.name for p in folder.iterdir()) if folder.is_dir() else []
+
+
+def test_every_move_is_written_to_a_text_log(tmp_path):
+    dest = _library(tmp_path)
+    data = (dest / "2023/06/B.jpg").read_bytes()
+    library = review.Library(str(dest))
+
+    library.decide(0, "a")
+    library.restore(0)
+
+    aside, back = _log_lines(dest)
+    assert aside["action"] == "set-aside" and back["action"] == "put-back"
+    assert (aside["from"], aside["to"]) == ("2023/06/B.jpg", f"{HOLDING}/2023/06/B.jpg")
+    assert (back["from"], back["to"]) == (f"{HOLDING}/2023/06/B.jpg", "2023/06/B.jpg")
+    for line in (aside, back):
+        assert line["size"] == len(data)
+        assert line["sha256"] == hashlib.sha256(data).hexdigest()
+        assert line["time"][:2] == "20"
+
+
+def test_keeping_both_writes_nothing_to_the_log(tmp_path):
+    dest = _library(tmp_path)
+    review.Library(str(dest)).decide(0, "both")
+    assert _log_lines(dest) == []
+
+
+def test_the_log_says_when_a_move_was_taken_back(tmp_path, monkeypatch):
+    dest = _library(tmp_path)
+    before = _tree(dest)
+    library = review.Library(str(dest))
+
+    def fail(*_args, **_kwargs):
+        raise OSError("the share went away")
+    monkeypatch.setattr(review.Library, "_save", fail)
+
+    with pytest.raises(review.ReviewError, match="could not be set aside"):
+        library.decide(0, "a")
+    assert _tree(dest) == before
+    aside, back = _log_lines(dest)
+    assert (aside["action"], back["action"]) == ("set-aside", "taken-back")
+    assert (back["from"], back["to"]) == (aside["to"], aside["from"])
+
+
+def test_nothing_is_moved_when_the_log_cannot_be_written(tmp_path, monkeypatch):
+    dest = _library(tmp_path)
+    before = _tree(dest)
+    library = review.Library(str(dest))
+
+    def fail(*_args):
+        raise OSError("the disk is full")
+    monkeypatch.setattr(review, "_log_moves", fail)
+
+    with pytest.raises(review.ReviewError, match="could not be set aside"):
+        library.decide(0, "a")
+    assert _tree(dest) == before
+    assert library.state()["pairs"][0]["status"] == "open"
+    assert _target_of(dest, "b") == "2023/06/B.jpg"
+
+
+def test_the_manifest_is_copied_aside_before_a_review(tmp_path):
+    dest = _library(tmp_path)
+
+    first = review.backup_manifest(str(dest))
+
+    assert first and Path(first).parent.name == review.BACKUPS_DIR
+    copy = Manifest(first)
+    try:
+        assert len(copy.files("r1")) == 5 and len(copy.pairs()) == 1
+    finally:
+        copy.close()
+    # The same record is not saved twice; a changed one is.
+    assert review.backup_manifest(str(dest)) is None
+    review.Library(str(dest)).decide(0, "a")
+    second = review.backup_manifest(str(dest))
+    assert second and second != first and len(_backups(dest)) == 2
+
+
+def test_only_the_newest_copies_of_the_manifest_are_kept(tmp_path):
+    dest = _library(tmp_path)
+    folder = dest / ".takeout-organizer" / review.BACKUPS_DIR
+    folder.mkdir()
+    for day in range(1, 5):
+        (folder / f"manifest-2020010{day}-120000.db").write_bytes(b"older copy %d" % day)
+    (folder / "notes.txt").write_text("not a copy", encoding="utf-8")
+
+    made = review.backup_manifest(str(dest), kept=3)
+
+    assert _backups(dest) == ["manifest-20200103-120000.db", "manifest-20200104-120000.db",
+                              Path(made).name, "notes.txt"]
+
+
+def test_a_manifest_that_cannot_be_read_stops_the_review(tmp_path, capsys):
+    dest = _library(tmp_path)
+    saved = review.backup_manifest(str(dest))
+    Path(review.manifest_path(str(dest))).write_bytes(b"this is not a database " * 400)
+    before = _tree(dest)
+
+    assert cli.main(["review", "--dest", str(dest), "--no-browser"]) == 2
+
+    err = capsys.readouterr().err
+    assert "could not start" in err and Path(saved).name in err
+    assert _backups(dest) == [Path(saved).name] and _tree(dest) == before
+    assert not os.path.exists(dest / ".takeout-organizer" / "lock")
+
+
+def test_review_says_where_the_copy_and_the_log_are(tmp_path, capsys, monkeypatch):
+    dest = _library(tmp_path)
+    monkeypatch.setattr(ReviewServer, "serve", lambda self: self.httpd.server_close())
+
+    assert cli.main(["review", "--dest", str(dest), "--no-browser"]) == 0
+
+    out = capsys.readouterr().out
+    assert _backups(dest)[0] in out and review.MOVES_LOG in out
+
+
+def test_a_review_leaves_the_manifest_as_one_file(tmp_path):
+    dest = _library(tmp_path)
+    library = review.Library(str(dest))
+    library.decide(0, "a")
+    assert verify.check(str(dest)).missing == []
+
+    state = dest / ".takeout-organizer"
+    assert sorted(p.name for p in state.iterdir() if p.name.startswith("manifest.db")) == \
+        ["manifest.db"]
+    manifest = Manifest(review.manifest_path(str(dest)), journal="DELETE")
+    try:
+        assert manifest.db.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
+    finally:
+        manifest.close()
+
+
+def test_a_manifest_takes_only_the_journal_modes_it_knows(tmp_path):
+    with pytest.raises(ValueError):
+        Manifest(str(tmp_path / "manifest.db"), journal="OFF; DROP TABLE files")

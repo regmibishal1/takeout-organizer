@@ -53,7 +53,7 @@ def plan(dest: str, run_id: Optional[str] = None) -> Tuple[Optional[UndoPlan], s
     path = manifest_path(dest)
     if not os.path.exists(path):
         return None, Text("No runs are recorded in {folder}.", folder=dest)
-    manifest = Manifest(path)
+    manifest = Manifest(path, journal='DELETE')
     try:
         run = find_run(manifest, run_id)
         if run is None:
@@ -109,7 +109,7 @@ def apply(dest: str, undo: UndoPlan) -> int:
     _prune_playlists(dest)
     _remove_empty_folders(dest, folders)
 
-    manifest = Manifest(manifest_path(dest))
+    manifest = Manifest(manifest_path(dest), journal='DELETE')
     try:
         manifest.db.execute("UPDATE files SET status = 'undone' WHERE run_id = ? AND "
                             "status = 'done' AND outcome IN ('written', 'other')",

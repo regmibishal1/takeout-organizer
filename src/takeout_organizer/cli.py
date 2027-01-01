@@ -528,6 +528,7 @@ def _review(args) -> int:
         return 2
     try:
         try:
+            saved = review.backup_manifest(dest)
             library = review.Library(dest)
             server = ReviewServer(library, port=args.port)
         except (review.ReviewError, OSError, OverflowError) as exc:
@@ -542,8 +543,11 @@ def _review(args) -> int:
                       f"{review.STATE_DIR}/duplicates.md (a run made by an older version).\n")
         out.write(f"\nReview page, for this computer only:\n  {server.url}\n\n"
                   "Nothing is deleted: a copy you do not keep is moved to "
-                  f"{review.REMOVED_DIR}/ in the library.\n"
-                  "Press Ctrl+C here, or Finish on the page, to stop.\n")
+                  f"{review.REMOVED_DIR}/ in the library,\nand each move is written to "
+                  f"{review.STATE_DIR}/logs/{review.MOVES_LOG}.\n")
+        if saved:
+            out.write(f"A copy of the library's record was saved first: {saved}\n")
+        out.write("Press Ctrl+C here, or Finish on the page, to stop.\n")
         out.flush()
         if not args.no_browser:
             import webbrowser

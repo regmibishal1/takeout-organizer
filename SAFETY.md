@@ -138,6 +138,14 @@ is already there, and can be put back from the page. A decision is made whole or
 all: if the file, the manifest or an album playlist cannot be changed, what was changed is
 put back. The manifest follows the moved file, so `verify` and `undo` still find it.
 
+What was moved is recorded twice more, so it does not depend on the manifest alone. Before
+the manifest is changed, each file moved is written to
+`.takeout-organizer/logs/review-moves.log`, one line of text with the time, where it was,
+where it is now, its size and its SHA-256. And before each review a copy of the manifest is
+saved to `.takeout-organizer/manifest-backups/`; the five newest are kept. If the manifest
+cannot be read, the review does not start and says which copy is the newest. A review never
+empties `_duplicates-removed/`: deleting what is in it is yours to do.
+
 The page is served on `127.0.0.1` only, so other computers cannot reach it. Its address
 holds a random key that is new each time; without it nothing is served. Requests that come
 under another host name or from another web page are refused, the page loads nothing from
@@ -146,7 +154,11 @@ the same library at the same time.
 
 Tested by `test_keeping_one_sets_the_other_aside_and_deletes_nothing`,
 `test_taking_a_decision_back_puts_everything_back`, `test_a_decision_is_all_or_nothing`,
-`test_a_copy_set_aside_never_replaces_a_file`, `test_nothing_is_served_without_the_token`,
+`test_a_copy_set_aside_never_replaces_a_file`, `test_every_move_is_written_to_a_text_log`,
+`test_nothing_is_moved_when_the_log_cannot_be_written`,
+`test_the_manifest_is_copied_aside_before_a_review`,
+`test_a_manifest_that_cannot_be_read_stops_the_review`,
+`test_nothing_is_served_without_the_token`,
 `test_requests_under_another_name_or_from_another_page_are_refused` and
 `test_only_listed_files_are_served` (tests/test_review.py).
 

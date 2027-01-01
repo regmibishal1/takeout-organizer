@@ -65,7 +65,7 @@ def check(dest: str, exiftool_path: Optional[str] = None) -> Optional[VerifyResu
     path = os.path.join(dest, STATE_DIR, 'manifest.db')
     if not os.path.exists(path):
         return None
-    manifest = Manifest(path)
+    manifest = Manifest(path, journal=None)   # verify only reads
     try:
         rows = sorted(manifest.library().values(), key=lambda row: row['target_path'])
         # JPG copies of HEIC photos, checked like the files the runs wrote.

@@ -103,11 +103,19 @@ def input_id(zip_name: Optional[str], rel_path: str) -> str:
 
 
 class Manifest:
-    def __init__(self, path: str):
+    def __init__(self, path: str, journal: Optional[str] = 'WAL'):
+        """journal is SQLite's journal mode. A run uses WAL, which suits its
+        many small writes but needs memory shared on one computer. What
+        changes a little of a finished library asks for DELETE: the library
+        may be on a network share by then. None leaves the mode as it is,
+        for what only reads."""
+        if journal not in ('WAL', 'DELETE', None):
+            raise ValueError(f"journal mode {journal!r}")
         self.path = path
         os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
         self.db = sqlite3.connect(path)
-        self.db.execute('PRAGMA journal_mode=WAL')
+        if journal:
+            self.db.execute(f'PRAGMA journal_mode={journal}')
         self.db.executescript(_SCHEMA)
         self._migrate()
         self._pending = 0

@@ -16,6 +16,7 @@ it does not copy it again while the copy kept in its place is in that export.
 
 from __future__ import annotations
 
+import filecmp
 import hashlib
 import json
 import os
@@ -46,6 +47,13 @@ JPEG_QUALITY = 82
 
 # Files the tool puts next to a photo it writes; they move with it.
 COMPANIONS = ('.xmp', '.json')
+
+# The manifest is one database file, and the library may be on a network
+# share. So a review keeps two more records of what it moved: a copy of the
+# manifest made before it starts, and a line of text for every file moved.
+MOVES_LOG = 'review-moves.log'
+BACKUPS_DIR = 'manifest-backups'
+BACKUPS_KEPT = 5
 
 KEEP_A, KEEP_B, KEEP_BOTH = 'a', 'b', 'both'
 
@@ -191,6 +199,88 @@ def _move(source: str, target: str) -> None:
             raise
 
 
+def moves_log_path(dest: str) -> str:
+    return os.path.join(dest, STATE_DIR, 'logs', MOVES_LOG)
+
+
+def _sha256_of(path: str) -> str:
+    digest = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for block in iter(lambda: f.read(1 << 20), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _log_moves(dest: str, action: str, moved: List[Tuple[str, str]]) -> None:
+    """Append a line to the text log for each file an action moved, and have
+    it on the disk before the manifest is changed. Each line is one JSON
+    object: time, action, from, to (both inside the library), size, sha256.
+    It is a second record of what went where, readable without this tool."""
+    when = datetime.now().isoformat(timespec='seconds')
+    lines = []
+    for source, target in moved:
+        lines.append(json.dumps({
+            'time': when, 'action': action,
+            'from': os.path.relpath(source, dest).replace(os.sep, '/'),
+            'to': os.path.relpath(target, dest).replace(os.sep, '/'),
+            'size': os.path.getsize(target), 'sha256': _sha256_of(target)},
+            ensure_ascii=False))
+    path = moves_log_path(dest)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'a', encoding='utf-8', newline='\n') as log:
+        log.write(''.join(line + '\n' for line in lines))
+        log.flush()
+        os.fsync(log.fileno())
+
+
+def _remove_quietly(path: str) -> None:
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def backup_manifest(dest: str, kept: int = BACKUPS_KEPT) -> Optional[str]:
+    """Save a copy of the manifest before a review changes it, and keep the
+    newest few. Returns the copy's path, or None when the newest copy already
+    holds the same record. A manifest that cannot be read whole stops the
+    review; the copies saved before are then the record to go back to."""
+    source = manifest_path(dest)
+    folder = os.path.join(dest, STATE_DIR, BACKUPS_DIR)
+    os.makedirs(folder, exist_ok=True)
+    older = sorted(os.path.join(folder, name) for name in os.listdir(folder)
+                   if name.startswith('manifest-') and name.endswith('.db'))
+    target = _unique(os.path.join(
+        folder, datetime.now().strftime('manifest-%Y%m%d-%H%M%S.db')))
+    problem = None
+    try:
+        reader = sqlite3.connect(source)
+        try:
+            copy = sqlite3.connect(target)
+            try:
+                reader.backup(copy)
+                found = copy.execute('PRAGMA quick_check').fetchone()
+                if not found or found[0] != 'ok':
+                    problem = "it does not pass SQLite's check"
+            finally:
+                copy.close()
+        finally:
+            reader.close()
+    except sqlite3.Error as exc:
+        problem = str(exc)
+    if problem:
+        _remove_quietly(target)
+        last = f" The newest copy saved before a review is {older[-1]}." if older else ''
+        raise ReviewError(f"The record of this library ({source}) could not be read: "
+                          f"{problem}.{last}")
+    if older and filecmp.cmp(older[-1], target, shallow=False):
+        _remove_quietly(target)
+        return None
+    for path in (older + [target])[:-kept]:
+        _remove_quietly(path)
+    return target
+
+
 class Library:
     """The files and pairs of a destination, and the actions on them. One
     instance is shared by the page's requests; actions take a lock."""
@@ -225,7 +315,7 @@ class Library:
         return os.path.join(self.dest, *parts)
 
     def _load(self) -> None:
-        manifest = Manifest(manifest_path(self.dest))
+        manifest = Manifest(manifest_path(self.dest), journal='DELETE')
         try:
             self.runs = [run for run in manifest.runs()
                          if not run['dry_run'] and run['status'] != 'undone']
@@ -478,7 +568,7 @@ class Library:
               path: Optional[str] = None, derived: Optional[str] = None) -> None:
         """Record a decision and, with it, where a moved file is now: the
         manifest follows the file, so verify and undo still find it."""
-        manifest = Manifest(manifest_path(self.dest))
+        manifest = Manifest(manifest_path(self.dest), journal='DELETE')
         try:
             if item is not None:
                 manifest.update_file(item.run_id, item.input_id, target_path=path,
@@ -503,7 +593,7 @@ class Library:
         target = _unique(os.path.join(self.dest, REMOVED_DIR, *was.split('/')))
         moved_to = os.path.relpath(target, self.dest).replace(os.sep, '/')
         derived_to = None
-        moves, swapped = _Moves(), None
+        moves, swapped, logged = _Moves(), None, False
         try:
             moves.move(source, target)
             for suffix in COMPANIONS:
@@ -515,6 +605,8 @@ class Library:
                 moves.move(self._place(gone.derived), derived_target)
                 derived_to = os.path.relpath(derived_target, self.dest).replace(os.sep, '/')
             swapped = _swap_in_albums(self.dest, was, kept.path)
+            _log_moves(self.dest, 'set-aside', moves.done)
+            logged = True
             fields.update(moved_from=was, moved_to=moved_to, playlists=json.dumps(
                 {'albums': swapped, 'derived_from': gone.derived, 'derived_to': derived_to}))
             self._save(pair, fields, gone, moved_to, derived_to or gone.derived)
@@ -522,12 +614,22 @@ class Library:
             # Nothing half done: the album entries and the files go back.
             if swapped is not None:
                 _swap_back_in_albums(self.dest, was, kept.path, swapped)
-            moves.undo()
+            self._take_back(moves, logged)
             if isinstance(exc, ReviewError):
                 raise
             raise ReviewError(f"{was} could not be set aside: {exc}") from exc
         gone.state = 'aside'
         _remove_empty_folders(self.dest, os.path.dirname(source))
+
+    def _take_back(self, moves: '_Moves', logged: bool) -> None:
+        """Undo the file moves of an action that failed. If the text log
+        already has them, it gets a line for each file that is back."""
+        back = moves.undo()
+        if logged and back:
+            try:
+                _log_moves(self.dest, 'taken-back', back)
+            except OSError:
+                pass
 
     def _put_back(self, pair: Pair, cleared: Dict[str, Any], gone: Item, kept: Item) -> None:
         aside, was = pair.moved_to, pair.moved_from
@@ -542,7 +644,7 @@ class Library:
                               "cannot be put back.")
         extra = json.loads(pair.playlists) if pair.playlists else {}
         derived, derived_aside = extra.get('derived_from'), extra.get('derived_to')
-        moves, swapped = _Moves(), False
+        moves, swapped, logged = _Moves(), False, False
         try:
             moves.move(source, target)
             for suffix in COMPANIONS:
@@ -553,11 +655,13 @@ class Library:
                 moves.move(self._place(derived_aside), self._place(derived))
             _swap_back_in_albums(self.dest, was, kept.path, extra.get('albums') or {})
             swapped = True
+            _log_moves(self.dest, 'put-back', moves.done)
+            logged = True
             self._save(pair, cleared, gone, was, derived)
         except Exception as exc:
             if swapped:
                 _swap_in_albums(self.dest, was, kept.path)
-            moves.undo()
+            self._take_back(moves, logged)
             if isinstance(exc, ReviewError):
                 raise
             raise ReviewError(f"{aside} could not be put back: {exc}") from exc
@@ -575,12 +679,16 @@ class _Moves:
         _move(source, target)
         self.done.append((source, target))
 
-    def undo(self) -> None:
+    def undo(self) -> List[Tuple[str, str]]:
+        """Move everything back; returns the moves back that worked."""
+        back = []
         for source, target in reversed(self.done):
             try:
                 _move(target, source)
+                back.append((target, source))
             except (OSError, ReviewError):
                 pass
+        return back
 
 
 # ---- album playlists -------------------------------------------------

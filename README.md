@@ -372,6 +372,12 @@ instead. Delete that folder yourself when you are sure; until then every decisio
 taken back. A later run of the same export does not copy a file you set aside again, as
 long as the copy you kept is in that export too.
 
+Each file moved is also written to `.takeout-organizer/logs/review-moves.log`: one line of
+text with the time, where the file was, where it is now, its size and its SHA-256. Before
+each review a copy of the manifest is saved to `.takeout-organizer/manifest-backups/` (the
+five newest are kept). So if the manifest is ever damaged, for example on a network share
+that dropped out, the log still says where every file came from.
+
 A library made by an earlier version works as well: its possible duplicates are read from
 `.takeout-organizer/duplicates.md` the first time. The page needs the library's
 `.takeout-organizer` folder, so it works on the destination of a run, not on a copy made

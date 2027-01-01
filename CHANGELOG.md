@@ -18,8 +18,18 @@ listed, since they change which date a photo gets.
   decision can be taken back. A later run of the same export does not copy a file you set
   aside again. The page is served to this computer only. Libraries made by earlier versions
   work too; their possible duplicates are read from `duplicates.md`.
+- A review keeps two more records of what it moved, so a library on a network share does
+  not depend on one database file. Every file moved is written as a line of text to
+  `.takeout-organizer/logs/review-moves.log` (time, from, to, size, SHA-256) before the
+  manifest is changed, and a copy of the manifest is saved to
+  `.takeout-organizer/manifest-backups/` before each review; the five newest are kept. A
+  manifest that cannot be read stops the review before anything is moved.
 
 ### Changed
+
+- `review` and `undo` open the manifest in SQLite's rollback-journal mode, which is safe on
+  a network share, and `verify` leaves the mode as it finds it; a run still uses write-ahead
+  logging on the destination.
 
 - The manifest records which two files each possible duplicate is (manifest version 5).
   Older manifests are upgraded when a run or a review opens them.
